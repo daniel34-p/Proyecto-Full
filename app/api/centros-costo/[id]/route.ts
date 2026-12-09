@@ -96,6 +96,7 @@ export async function PUT(
         _count: {
           select: {
             usuarios: true,
+            usuariosAdicionales: true,
             productos: true,
           }
         }
@@ -171,8 +172,20 @@ export async function DELETE(
       );
     }
 
-    // Verificar que no tenga usuarios asociados (como centro principal
-    // ni como centro adicional)
+    const centroExistente = await prisma.centroCosto.findUnique({ where: { id } });
+
+    if (!centroExistente) {
+      return NextResponse.json(
+        { error: 'Centro de costo no encontrado' },
+        { status: 404 }
+      );
+    }
+
+    // Regla dura, sin excepción posible: no se puede eliminar una agencia
+    // que todavía tenga algún usuario asociado (como centro principal o
+    // como centro adicional de un usuario multi-centro) - hay que
+    // reasignarlos o eliminarlos primero, desde la pantalla de usuarios.
+    // Esto nunca se salta, ni siquiera con confirmación.
     const [usuariosCount, usuariosAdicionalesCount] = await Promise.all([
       prisma.usuario.count({ where: { centroCostoId: id } }),
       prisma.usuarioCentroCosto.count({ where: { centroCostoId: id } }),
@@ -182,7 +195,9 @@ export async function DELETE(
 
     if (totalUsuarios > 0) {
       return NextResponse.json(
-        { error: `No se puede eliminar. Hay ${totalUsuarios} usuario(s) asignado(s) a este centro` },
+        {
+          error: `No se puede eliminar "${centroExistente.nombre}": tiene ${totalUsuarios} usuario(s) asignado(s). Reasígnalos o elimínalos antes de eliminar la agencia.`,
+        },
         { status: 400 }
       );
     }
@@ -191,18 +206,48 @@ export async function DELETE(
       where: { centroCostoId: id }
     });
 
-    if (productosCount > 0) {
+    // Si tiene productos (o cualquier otra información propia del
+    // centro), no se borra directo: el frontend debe reenviar la petición
+    // con { confirmar: true } después de que el superadmin escriba la
+    // palabra "confirmar" - ver centros-costo-config.tsx. Sin productos,
+    // no hace falta: no hay nada que perder.
+    const body = await request.json().catch(() => ({}));
+    const confirmar = body?.confirmar === true;
+
+    if (productosCount > 0 && !confirmar) {
       return NextResponse.json(
-        { error: `No se puede eliminar. Hay ${productosCount} producto(s) asignado(s) a este centro` },
-        { status: 400 }
+        {
+          error: `"${centroExistente.nombre}" tiene ${productosCount} producto(s) registrados. Para eliminarla junto con toda su información, hay que confirmarlo explícitamente.`,
+          requiereConfirmacion: true,
+          productosCount,
+        },
+        { status: 409 }
       );
     }
 
-    await prisma.centroCosto.delete({
-      where: { id }
-    });
+    // Transacción: si borrar los productos funciona pero borrar la agencia
+    // falla (o viceversa), se revierte todo - nunca queda la agencia
+    // "a medias" (productos ya borrados pero agencia todavía viva, o al
+    // revés). El timeout se amplía porque borrar muchos productos de una
+    // sola agencia puede tardar más que el límite por defecto de Prisma;
+    // esto es una transacción aislada de esta única petición, no afecta
+    // el rendimiento del resto del sistema. Solo se tocan los productos de
+    // ESTA agencia (centroCostoId = id, columna indexada) - el resto de
+    // agencias queda completamente intacto.
+    await prisma.$transaction(
+      async (tx) => {
+        if (productosCount > 0) {
+          await tx.producto.deleteMany({ where: { centroCostoId: id } });
+        }
+        await tx.centroCosto.delete({ where: { id } });
+      },
+      { timeout: 30000 }
+    );
 
-    return NextResponse.json({ mensaje: 'Centro de costo eliminado correctamente' });
+    return NextResponse.json({
+      mensaje: 'Agencia eliminada correctamente',
+      productosEliminados: productosCount,
+    });
   } catch (error: any) {
     console.error('Error al eliminar centro de costo:', error);
 
@@ -215,7 +260,7 @@ export async function DELETE(
 
     if (error.code === 'P2003') {
       return NextResponse.json(
-        { error: 'No se puede eliminar el centro porque tiene usuarios o productos asociados' },
+        { error: 'No se puede eliminar el centro porque tiene información asociada que lo impide' },
         { status: 400 }
       );
     }

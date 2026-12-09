@@ -72,7 +72,7 @@ export async function GET(request: Request) {
       }
     }
 
-    const [proveedoresRaw, unidadesRaw, seccionesRaw, creadoresRaw] = await Promise.all([
+    const [proveedoresRaw, unidadesRaw, seccionesRaw, creadoresRaw, editoresRaw] = await Promise.all([
       prisma.producto.findMany({
         where: whereClause,
         distinct: ['proveedor'],
@@ -94,17 +94,38 @@ export async function GET(request: Request) {
       prisma.producto.findMany({
         where: { ...whereClause, creadoPorId: { not: null } },
         distinct: ['creadoPorId'],
-        select: { creadoPor: { select: { id: true, nombre: true } } },
+        select: { creadoPor: { select: { nombre: true } } },
+      }),
+      // El filtro "Usuario" ahora busca por creador O editor (ver
+      // app/api/productos/route.ts) - sin esto, alguien que solo editó
+      // productos en este centro (pero nunca creó ninguno) no aparecería
+      // en el desplegable.
+      prisma.producto.findMany({
+        where: { ...whereClause, editadoPorId: { not: null } },
+        distinct: ['editadoPorId'],
+        select: { editadoPor: { select: { nombre: true } } },
       }),
     ]);
+
+    // El desplegable lista NOMBRES, no cuentas de usuario: si la misma
+    // persona tiene dos cuentas con el mismo nombre (p. ej. una por cada
+    // agencia), antes salía dos veces y confundía. Se agrupa por nombre y
+    // el filtro (ver app/api/productos/route.ts) junta todas las cuentas
+    // que comparten ese nombre, así "filtrar por Ivanna" trae lo que
+    // cualquiera de sus cuentas creó o editó.
+    const nombres = new Set<string>();
+    for (const c of creadoresRaw) {
+      if (c.creadoPor) nombres.add(c.creadoPor.nombre);
+    }
+    for (const e of editoresRaw) {
+      if (e.editadoPor) nombres.add(e.editadoPor.nombre);
+    }
 
     return NextResponse.json({
       proveedores: proveedoresRaw.map((p) => p.proveedor),
       unidades: unidadesRaw.map((u) => u.unidades),
       secciones: seccionesRaw.map((s) => s.seccion).filter(Boolean),
-      creadores: creadoresRaw
-        .map((c) => c.creadoPor)
-        .filter((c): c is { id: string; nombre: string } => !!c),
+      creadores: Array.from(nombres).sort((a, b) => a.localeCompare(b)),
     });
   } catch (error) {
     console.error('Error al obtener opciones de filtro:', error);

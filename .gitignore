@@ -41,3 +41,6 @@ yarn-error.log*
 next-env.d.ts
 
 /lib/generated/prisma
+
+# exportaciones de datos reales (Excel, etc.) - nunca deben subirse al repo
+/exports/

@@ -49,7 +49,11 @@ export async function GET(request: Request) {
     const proveedor = searchParams.get('proveedor');
     const unidades = searchParams.get('unidades');
     const seccion = searchParams.get('seccion');
-    const creadoPorId = searchParams.get('creadoPorId');
+    // Pese al nombre del parámetro (se mantiene así para no tocar al
+    // frontend), esto ya no es un id de usuario sino su NOMBRE - ver
+    // filtroPersonaId más abajo, que lo resuelve a todas las cuentas que
+    // comparten ese nombre.
+    const nombrePersona = searchParams.get('creadoPorId');
     const centroCostoId = searchParams.get('centroCostoId');
     // Coincidencia exacta por referencia, usada por el flujo de "agregar cantidad"
     const referencia = searchParams.get('referencia')?.trim();
@@ -97,7 +101,6 @@ export async function GET(request: Request) {
     if (proveedor && proveedor !== 'todos') whereClause.proveedor = proveedor;
     if (unidades && unidades !== 'todos') whereClause.unidades = unidades;
     if (seccion && seccion !== 'todos') whereClause.seccion = seccion;
-    if (creadoPorId && creadoPorId !== 'todos') whereClause.creadoPorId = creadoPorId;
     if (referencia) whereClause.referencia = referencia.toUpperCase();
 
     if (estado === 'activos') {
@@ -114,15 +117,59 @@ export async function GET(request: Request) {
     }
     // 'todos' -> sin filtro por cantidad
 
-    if (search) {
-      whereClause.OR = [
-        { producto: { contains: search, mode: 'insensitive' } },
-        { codigo: { contains: search, mode: 'insensitive' } },
-        { referencia: { contains: search, mode: 'insensitive' } },
-        { proveedor: { contains: search, mode: 'insensitive' } },
-        { embalaje: { contains: search, mode: 'insensitive' } },
-        { seccion: { contains: search, mode: 'insensitive' } },
-      ];
+    // Filtro "Usuario": coincide si la persona CREÓ el producto o si fue
+    // quien lo EDITÓ por última vez (antes solo miraba quién lo creó) - ver
+    // columna "Creado/Editado por" en productos-table.tsx. Se filtra por
+    // NOMBRE y no por id de cuenta: si la misma persona tiene dos cuentas
+    // con el mismo nombre (p. ej. una por agencia), "filtrar por Ivanna"
+    // debe traer lo que CUALQUIERA de sus cuentas creó o editó, no solo
+    // una - de ahí la consulta de abajo para resolver el nombre a todas
+    // las cuentas que lo comparten.
+    let personaIds: string[] | null = null;
+    if (nombrePersona && nombrePersona !== 'todos') {
+      const cuentasConEseNombre = await prisma.usuario.findMany({
+        where: { nombre: nombrePersona },
+        select: { id: true },
+      });
+      personaIds = cuentasConEseNombre.map((u) => u.id);
+    }
+
+    const searchOr = search
+      ? [
+          { producto: { contains: search, mode: 'insensitive' as const } },
+          { codigo: { contains: search, mode: 'insensitive' as const } },
+          { referencia: { contains: search, mode: 'insensitive' as const } },
+          { proveedor: { contains: search, mode: 'insensitive' as const } },
+          { embalaje: { contains: search, mode: 'insensitive' as const } },
+          { seccion: { contains: search, mode: 'insensitive' as const } },
+        ]
+      : null;
+
+    // whereClause solo puede tener una clave "OR" - si el filtro de persona
+    // y la búsqueda de texto están activos a la vez, cada uno aporta su
+    // propio OR, así que se combinan con AND en vez de que uno pise al otro.
+    const personaOr = personaIds
+      ? [{ creadoPorId: { in: personaIds } }, { editadoPorId: { in: personaIds } }]
+      : null;
+
+    // Para el desglose "Productos creados (X)" / "Productos editados (Y)"
+    // que se muestra junto al título cuando el filtro "Usuario" está
+    // activo: mismos filtros base (centro, proveedor, estado, etc.) más
+    // búsqueda si hay, pero cada uno mirando solo su propio campo (sin el
+    // OR de arriba) - así "creados" y "editados" se cuentan por separado.
+    const whereCreados = personaIds
+      ? { ...whereClause, creadoPorId: { in: personaIds }, ...(searchOr ? { OR: searchOr } : {}) }
+      : null;
+    const whereEditados = personaIds
+      ? { ...whereClause, editadoPorId: { in: personaIds }, ...(searchOr ? { OR: searchOr } : {}) }
+      : null;
+
+    if (personaOr && searchOr) {
+      whereClause.AND = [{ OR: personaOr }, { OR: searchOr }];
+    } else if (personaOr) {
+      whereClause.OR = personaOr;
+    } else if (searchOr) {
+      whereClause.OR = searchOr;
     }
 
     const includeRelaciones = {
@@ -148,7 +195,7 @@ export async function GET(request: Request) {
       }
     };
 
-    let [productos, total] = await Promise.all([
+    const [productosIniciales, totalInicial, totalCreados, totalEditados] = await Promise.all([
       prisma.producto.findMany({
         where: whereClause,
         // Los productos que acaban de pasar de cantidad 0 a una cantidad
@@ -166,7 +213,14 @@ export async function GET(request: Request) {
         include: includeRelaciones,
       }),
       prisma.producto.count({ where: whereClause }),
+      // Solo se piden si el filtro "Usuario" está activo - en el resto de
+      // los casos no se agrega ninguna consulta de más.
+      whereCreados ? prisma.producto.count({ where: whereCreados }) : Promise.resolve(undefined),
+      whereEditados ? prisma.producto.count({ where: whereEditados }) : Promise.resolve(undefined),
     ]);
+
+    let productos = productosIniciales;
+    let total = totalInicial;
 
     // Fallback a coincidencia parcial de referencia si no hubo resultados exactos
     if (referencia && total === 0) {
@@ -199,6 +253,11 @@ export async function GET(request: Request) {
         pageSize,
         total,
         totalPages: Math.max(1, Math.ceil(total / pageSize)),
+        // Solo presentes cuando el filtro "Usuario" está activo (ver
+        // personaIds arriba) - el frontend los usa para mostrar
+        // "Productos creados (X)" / "Productos editados (Y)" junto al
+        // título, en vez del total genérico.
+        ...(personaIds ? { totalCreados, totalEditados } : {}),
       },
     });
   } catch (error) {

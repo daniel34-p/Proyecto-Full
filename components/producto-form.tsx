@@ -546,6 +546,10 @@ export function ProductoForm({
           codigo: productoSeleccionado.codigo,
           embalaje: productoSeleccionado.embalaje,
           userId: JSON.parse(localStorage.getItem('user') || '{}').id,
+          // Para que la tabla pueda mostrar "Sumó Cantidad"/"Descontó
+          // Cantidad" en vez de "Hoy" - ver ultimoMovimientoTipo en
+          // app/api/productos/[id]/route.ts.
+          origenActualizacion: operacionCantidad === 'sumar' ? 'suma' : 'resta',
         }),
       });
 
@@ -632,6 +636,12 @@ export function ProductoForm({
         ...(!isEditing && centroCostoId ? { centroCostoId } : {}),
         ...(!isEditing && confirmarDuplicado ? { confirmarDuplicado: true } : {}),
         ...(confirmarPrecioMenorCosto ? { confirmarPrecioMenorCosto: true } : {}),
+        // "Actualizar Producto"/"Actualizar e Imprimir": siempre marca el
+        // producto como tocado hoy y lo pone en el año actual, cambie o no
+        // la cantidad - ver ultimoMovimientoTipo en
+        // app/api/productos/[id]/route.ts. Solo aplica al editar, nunca al
+        // crear un producto nuevo.
+        ...(isEditing ? { origenActualizacion: 'edicion' } : {}),
       }),
     });
 

@@ -121,16 +121,31 @@ model Producto {
   // agotados, etc.) dejan de sumar sin necesidad de eliminarlos.
   anioInventario Int          @default(2025)
 
-  // Marca cuándo este producto pasó de cantidad 0 a una cantidad positiva
-  // por última vez (ver app/api/productos/[id]/route.ts) - es el momento en
-  // que "se cuenta" en el inventario físico, a diferencia de un simple
-  // ajuste de stock (sumar/restar) sobre un producto que ya tenía cantidad.
-  // Null = nunca ha tenido esa transición. Sirve para (1) ordenar la tabla
-  // poniendo esos productos primero, del más reciente al más antiguo, y
-  // (2) mostrar la etiqueta "HOY" mientras siga siendo el mismo día (se
-  // calcula al vuelo comparando con la fecha actual - no hay que reiniciar
-  // nada manualmente).
+  // Marca cuándo se registró por última vez un movimiento de inventario
+  // relevante sobre este producto (ver app/api/productos/[id]/route.ts):
+  // editarlo desde "Actualizar Producto"/"Actualizar e Imprimir", agregarle
+  // cantidad o descontarle cantidad. Null = nunca tuvo uno de esos
+  // movimientos. Sirve para (1) ordenar la tabla poniendo esos productos
+  // primero, del más reciente al más antiguo, y (2) mostrar la etiqueta de
+  // ese movimiento mientras siga siendo el mismo día (se calcula al vuelo
+  // comparando con la fecha actual - no hay que reiniciar nada
+  // manualmente). Antes solo marcaba la transición de cantidad 0 a positiva;
+  // ahora cubre cualquiera de los movimientos de arriba - ver
+  // ultimoMovimientoTipo para saber cuál de ellos fue.
   ultimoConteoAt DateTime?
+
+  // Qué tipo de movimiento fue el último (ver ultimoConteoAt arriba):
+  // 'conteo' (primer conteo: edición o conteo físico que pasó la cantidad
+  // de 0 a positiva), 'conteo_igual' (edición completa sin cambio de
+  // cantidad), 'edicion_suma'/'edicion_resta' (edición completa que subió/
+  // bajó la cantidad - muestra "HOY" junto con la etiqueta de cantidad) o
+  // 'suma'/'resta' (Agregar Cantidad/Descontar Cantidad sobre un producto
+  // que ya estaba activo - solo la etiqueta de cantidad, sin "HOY"). Null =
+  // nunca tuvo un movimiento, o quedó de antes de que existiera este campo
+  // (se trata como 'conteo' al mostrarlo, igual que siempre se mostró
+  // "HOY"). No se usa para filtrar ni calcular totales, solo para elegir
+  // qué etiqueta mostrar en la tabla.
+  ultimoMovimientoTipo String?
 
   // Centro de Costo - OPCIONAL al inicio para la migración
   centroCostoId  String?
@@ -156,6 +171,7 @@ model Producto {
   @@index([proveedor])
   @@index([producto])
   @@index([creadoPorId])
+  @@index([editadoPorId]) // Filtro "Usuario" (creador O editor) - ver app/api/productos/route.ts
   @@index([referencia])
   @@index([centroCostoId])  // Importante para filtrado rápido
   @@index([seccion])

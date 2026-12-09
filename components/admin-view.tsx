@@ -12,7 +12,10 @@ import { ScannedProductView } from '@/components/scanned-product-view';
 import { EscaneoRapidoView } from '@/components/escaneo-rapido';
 import { ImportarExcel } from '@/components/importar-excel';
 import { ProximamenteModulo } from '@/components/proximamente-modulo';
-import { Camera, Download, Building2, Loader2, Package, History, ArrowUpDown, ScanLine } from 'lucide-react';
+import { Camera, Download, Building2, Loader2, Package, History, ArrowUpDown, ScanLine, LayoutDashboard } from 'lucide-react';
+// Dashboard listo pero oculto por ahora - ver el comentario junto a
+// "vistaActiva === 'dashboard'" más abajo para reactivarlo.
+// import { DashboardView } from '@/components/dashboard-view';
 import { exportarInventarioPorAgencia } from '@/lib/excel-export';
 import { getCentroCostoColor } from '@/lib/centro-costo-colors';
 
@@ -65,7 +68,7 @@ const QUERY_INICIAL: QueryState = {
 };
 
 export function AdminView() {
-  const [vistaActiva, setVistaActiva] = useState<'productos' | 'alertas' | 'movimientos' | 'escaneoRapido'>('productos');
+  const [vistaActiva, setVistaActiva] = useState<'productos' | 'dashboard' | 'alertas' | 'movimientos' | 'escaneoRapido'>('productos');
   const [productos, setProductos] = useState<Producto[]>([]);
   const [paginacion, setPaginacion] = useState({ page: 1, pageSize: 50, total: 0, totalPages: 1 });
   const [queryState, setQueryState] = useState<QueryState>(QUERY_INICIAL);
@@ -77,7 +80,7 @@ export function AdminView() {
     proveedores: [] as string[],
     unidades: [] as string[],
     secciones: [] as string[],
-    creadores: [] as { id: string; nombre: string }[],
+    creadores: [] as string[],
     centrosCosto: [] as { id: string; nombre: string }[],
   });
   const [estadisticas, setEstadisticas] = useState<{
@@ -397,6 +400,15 @@ export function AdminView() {
                   <span className="hidden sm:inline">Productos</span>
                 </Button>
                 <Button
+                  variant={vistaActiva === 'dashboard' ? 'default' : 'ghost'}
+                  size="sm"
+                  onClick={() => setVistaActiva('dashboard')}
+                  className="flex items-center gap-2"
+                >
+                  <LayoutDashboard className="h-4 w-4" />
+                  <span className="hidden sm:inline">Dashboard</span>
+                </Button>
+                <Button
                   variant={vistaActiva === 'alertas' ? 'default' : 'ghost'}
                   size="sm"
                   onClick={() => setVistaActiva('alertas')}
@@ -469,7 +481,14 @@ export function AdminView() {
 
       <main className="p-4 sm:p-6 lg:p-8">
         <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8">
-          {vistaActiva === 'alertas' ? (
+          {vistaActiva === 'dashboard' ? (
+            // El componente ya está listo (ver DashboardView más abajo en
+            // los imports) - se oculta a propósito por ahora detrás de
+            // este mismo aviso que usan Alertas/Movimientos, para
+            // mostrarlo cuando se decida activarlo. Para activarlo: volver
+            // a poner <DashboardView /> acá.
+            <ProximamenteModulo titulo="Dashboard" />
+          ) : vistaActiva === 'alertas' ? (
             <ProximamenteModulo titulo="Alertas" />
           ) : vistaActiva === 'movimientos' ? (
             <ProximamenteModulo titulo="Movimientos" />
@@ -491,6 +510,7 @@ export function AdminView() {
                   onEdit={handleEdit}
                   onMarcarActualizado={handleMarcarActualizado}
                   onMarcarPendientesMasivo={handleMarcarPendientesMasivo}
+                  onRefresh={() => fetchProductos(queryState)}
                   loading={loadingProductos}
                   filtros={queryState}
                   onFiltrosChange={handleFiltrosChange}

@@ -30,7 +30,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { MoreVertical, Edit, Printer, Trash2, ChevronLeft, ChevronRight, X, Building2, Loader2, Power, PowerOff, CheckCircle2, XCircle, ListRestart } from 'lucide-react';
+import { MoreVertical, Edit, Printer, Trash2, ChevronLeft, ChevronRight, X, Building2, Loader2, Power, PowerOff, CheckCircle2, XCircle, ListRestart, RefreshCw } from 'lucide-react';
 import { getCentroCostoColor } from '@/lib/centro-costo-colors';
 
 interface Producto {
@@ -50,9 +50,12 @@ interface Producto {
   embalaje?: string;
   anioInventario: number;
   createdAt: string;
-  // Cuándo pasó de cantidad 0 a una cantidad positiva por última vez (ver
-  // ultimoConteoAt en schema.prisma) - null si nunca tuvo esa transición.
+  // Cuándo se registró el último movimiento de inventario relevante (ver
+  // ultimoConteoAt en schema.prisma) - null si nunca tuvo uno.
   ultimoConteoAt?: string | null;
+  // Qué tipo fue ese último movimiento ('conteo' | 'conteo_igual' | 'suma'
+  // | 'resta') - ver ultimoMovimientoTipo en schema.prisma.
+  ultimoMovimientoTipo?: string | null;
   centroCosto?: {
     id: string;
     nombre: string;
@@ -73,7 +76,11 @@ interface OpcionesFiltro {
   proveedores: string[];
   unidades: string[];
   secciones: string[];
-  creadores: { id: string; nombre: string }[];
+  // Nombres únicos (no cuentas): si la misma persona tiene dos cuentas con
+  // el mismo nombre, aparece una sola vez - el filtro (ver filtros.creadoPorId
+  // y app/api/productos/route.ts) junta todas las cuentas que comparten ese
+  // nombre.
+  creadores: string[];
   centrosCosto: { id: string; nombre: string }[];
 }
 
@@ -82,6 +89,11 @@ interface Paginacion {
   pageSize: number;
   total: number;
   totalPages: number;
+  // Solo vienen cuando el filtro "Usuario" está activo (ver
+  // app/api/productos/route.ts) - cuántos de los productos filtrados
+  // creó esa persona y cuántos editó por última vez.
+  totalCreados?: number;
+  totalEditados?: number;
 }
 
 interface Filtros {
@@ -104,6 +116,17 @@ interface ProductosTableProps {
   // vista de asesor no la recibe): marca como pendientes todos los
   // productos con cantidad 0 del centro de costo que esté en pantalla.
   onMarcarPendientesMasivo?: () => void | Promise<void>;
+  // Acción masiva, SOLO SuperAdmin (a diferencia de onMarcarPendientesMasivo,
+  // que también permite admin): deja en rojo TODOS los productos del centro
+  // en pantalla que sigan en el año actual, sin importar su cantidad - ver
+  // app/api/productos/iniciar-inventario-anual/route.ts. Pensada para
+  // arrancar deliberadamente un nuevo ciclo de inventario, en vez de dejar
+  // que el simple paso del calendario lo vaya mostrando en rojo solo.
+  onIniciarInventarioAnual?: () => void | Promise<void>;
+  // Opcional - vuelve a pedir la lista de productos (misma página y
+  // filtros actuales) sin recargar toda la pantalla. Si no se pasa, el
+  // botón de refrescar no se muestra.
+  onRefresh?: () => void | Promise<void>;
   loading: boolean;
   filtros: Filtros;
   onFiltrosChange: (filtros: Partial<Filtros>) => void;
@@ -113,10 +136,11 @@ interface ProductosTableProps {
   onPageChange: (page: number) => void;
 }
 
-// "HOY" se calcula al vuelo comparando el día calendario local, nunca se
-// guarda como booleano - así se "reinicia" solo al cambiar de día, sin
-// ningún job ni limpieza manual.
-function esConteoDeHoy(fecha?: string | null): boolean {
+// Si el último movimiento fue "hoy" (día calendario local) se calcula al
+// vuelo comparando contra la fecha actual, nunca se guarda como booleano -
+// así la etiqueta se "apaga" sola al cambiar de día, sin ningún job ni
+// limpieza manual.
+function esDeHoy(fecha?: string | null): boolean {
   if (!fecha) return false;
   const d = new Date(fecha);
   const ahora = new Date();
@@ -127,12 +151,71 @@ function esConteoDeHoy(fecha?: string | null): boolean {
   );
 }
 
+// Pequeña etiqueta de color para marcar, en la propia tabla, qué le pasó a
+// un producto HOY: lo editaron ("Actualizar Producto"/"Actualizar e
+// Imprimir"), le sumaron cantidad o le descontaron cantidad - ver
+// ultimoConteoAt/ultimoMovimientoTipo en schema.prisma. Un producto sin
+// ultimoMovimientoTipo (dato de antes de que existiera este campo) se trata
+// como 'conteo', que es la única etiqueta que existía entonces.
+type EtiquetaMovimiento = { texto: string; clase: string };
+
+function etiquetasMovimiento(producto: Pick<Producto, 'ultimoConteoAt' | 'ultimoMovimientoTipo'>): EtiquetaMovimiento[] {
+  if (!esDeHoy(producto.ultimoConteoAt)) return [];
+  const tipo = producto.ultimoMovimientoTipo || 'conteo';
+
+  const HOY: EtiquetaMovimiento = {
+    texto: 'HOY',
+    clase: 'bg-red-100 text-red-700 border-red-300',
+  };
+  const SUMO: EtiquetaMovimiento = {
+    texto: 'SUMÓ CANTIDAD',
+    clase: 'bg-emerald-100 text-emerald-700 border-emerald-300',
+  };
+  const DESCONTO: EtiquetaMovimiento = {
+    texto: 'DESCONTÓ CANTIDAD',
+    clase: 'bg-amber-100 text-amber-700 border-amber-300',
+  };
+
+  switch (tipo) {
+    // "Agregar Cantidad"/"Descontar Cantidad" sobre un producto que ya
+    // estaba activo: solo la etiqueta de cantidad, sin "HOY" (ver regla en
+    // app/api/productos/[id]/route.ts).
+    case 'suma':
+      return [SUMO];
+    case 'resta':
+      return [DESCONTO];
+    // Edición completa (Actualizar Producto/Actualizar e Imprimir) que
+    // además cambió la cantidad: "HOY" + la etiqueta de cantidad juntas.
+    case 'edicion_suma':
+      return [HOY, SUMO];
+    case 'edicion_resta':
+      return [HOY, DESCONTO];
+    case 'conteo_igual':
+      return [HOY, { texto: 'CANTIDAD IGUAL', clase: 'bg-slate-100 text-slate-600 border-slate-300' }];
+    default:
+      return [HOY];
+  }
+}
+
+// "Creador/Editor" para la columna "Creado / Editado por" - ej. "Ivanna/Omar"
+// si Ivanna lo creó y Omar lo editó después. Si nadie lo editó todavía, o
+// quien lo editó por última vez fue la misma persona que lo creó, se
+// muestra un solo nombre (no tiene sentido repetirlo).
+function textoCreadoEditado(producto: Pick<Producto, 'creadoPor' | 'editadoPor'>): string {
+  const creador = producto.creadoPor?.nombre;
+  const editor = producto.editadoPor?.nombre;
+  if (creador && editor && creador !== editor) return `${creador}/${editor}`;
+  return creador || editor || 'Sin info';
+}
+
 export function ProductosTable({
   productos,
   onDelete,
   onEdit,
   onMarcarActualizado,
   onMarcarPendientesMasivo,
+  onIniciarInventarioAnual,
+  onRefresh,
   loading,
   filtros,
   onFiltrosChange,
@@ -144,6 +227,12 @@ export function ProductosTable({
   const { isAdmin, isSuperAdmin } = useAuth();
   const anioActual = new Date().getFullYear();
   const [marcandoPendientes, setMarcandoPendientes] = useState(false);
+  const [iniciandoInventario, setIniciandoInventario] = useState(false);
+  // Estado propio del botón de refrescar, independiente de "loading" (que
+  // también se prende en cada cambio de filtro/página) - así el ícono solo
+  // gira mientras la refrescada la pidió este botón, y nunca se queda
+  // deshabilitado de más si el refresco es casi instantáneo.
+  const [refrescando, setRefrescando] = useState(false);
 
   const handleClickMarcarPendientesMasivo = async () => {
     if (!onMarcarPendientesMasivo || marcandoPendientes) return;
@@ -152,6 +241,26 @@ export function ProductosTable({
       await onMarcarPendientesMasivo();
     } finally {
       setMarcandoPendientes(false);
+    }
+  };
+
+  const handleClickIniciarInventarioAnual = async () => {
+    if (!onIniciarInventarioAnual || iniciandoInventario) return;
+    setIniciandoInventario(true);
+    try {
+      await onIniciarInventarioAnual();
+    } finally {
+      setIniciandoInventario(false);
+    }
+  };
+
+  const handleClickRefrescar = async () => {
+    if (!onRefresh || refrescando) return;
+    setRefrescando(true);
+    try {
+      await onRefresh();
+    } finally {
+      setRefrescando(false);
     }
   };
   const [barcodeModal, setBarcodeModal] = useState<{
@@ -240,7 +349,36 @@ export function ProductosTable({
               Lista de Productos ({paginacion.total})
               {loading && <Loader2 className="h-4 w-4 animate-spin text-gray-400" />}
             </CardTitle>
+            {onRefresh && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleClickRefrescar}
+                disabled={loading || refrescando}
+                title="Actualizar lista de productos"
+                className="h-8 w-8 p-0 text-gray-500 hover:text-gray-900"
+              >
+                <RefreshCw className={`h-4 w-4 ${refrescando ? 'animate-spin' : ''}`} />
+              </Button>
+            )}
           </div>
+
+          {/* Desglose por persona: solo aparece con el filtro "Usuario"
+              activo y la respuesta trae las cuentas (ver
+              totalCreados/totalEditados en app/api/productos/route.ts). No
+              reemplaza el total de arriba, solo lo complementa. */}
+          {filtros.creadoPorId !== 'todos' &&
+            paginacion.totalCreados !== undefined &&
+            paginacion.totalEditados !== undefined && (
+              <div className="flex flex-wrap gap-2">
+                <span className="text-xs font-semibold px-2 py-1 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  Productos creados ({paginacion.totalCreados})
+                </span>
+                <span className="text-xs font-semibold px-2 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  Productos editados ({paginacion.totalEditados})
+                </span>
+              </div>
+            )}
 
           {/* Filtros y búsqueda */}
           <div className="space-y-3">
@@ -373,9 +511,9 @@ export function ProductosTable({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="todos">Todos</SelectItem>
-                      {opciones.creadores.map((usuario) => (
-                        <SelectItem key={usuario.id} value={usuario.id}>
-                          {usuario.nombre}
+                      {opciones.creadores.map((nombre) => (
+                        <SelectItem key={nombre} value={nombre}>
+                          {nombre}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -384,10 +522,12 @@ export function ProductosTable({
               )}
             </div>
 
-            {/* Acción masiva de conteo físico + botón limpiar filtros */}
-            {((isAdmin || isSuperAdmin) && onMarcarPendientesMasivo) || hayFiltrosActivos ? (
+            {/* Acciones masivas (conteo físico / inventario anual) + botón limpiar filtros */}
+            {((isAdmin || isSuperAdmin) && onMarcarPendientesMasivo) ||
+            (isSuperAdmin && onIniciarInventarioAnual) ||
+            hayFiltrosActivos ? (
               <div className="flex justify-between items-center gap-2">
-                <div>
+                <div className="flex flex-wrap gap-2">
                   {(isAdmin || isSuperAdmin) && onMarcarPendientesMasivo && (
                     <Button
                       variant="outline"
@@ -399,6 +539,23 @@ export function ProductosTable({
                     >
                       <ListRestart className="h-3.5 w-3.5 mr-1.5" />
                       {marcandoPendientes ? 'Marcando...' : 'Iniciar Conteo Físico'}
+                    </Button>
+                  )}
+                  {/* Solo SuperAdmin - deja en rojo TODOS los productos del
+                      centro (con o sin cantidad), para arrancar el nuevo
+                      ciclo de inventario a propósito en vez de esperar a
+                      que el calendario lo vaya mostrando en rojo solo. */}
+                  {isSuperAdmin && onIniciarInventarioAnual && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleClickIniciarInventarioAnual}
+                      disabled={iniciandoInventario}
+                      className="text-xs font-semibold border-red-400 bg-red-50 text-red-800 hover:bg-red-100 hover:text-red-900"
+                      title={`Deja en rojo (pendiente) TODOS los productos de esta agencia, tengan o no cantidad, para arrancar el inventario ${anioActual}`}
+                    >
+                      <ListRestart className="h-3.5 w-3.5 mr-1.5" />
+                      {iniciandoInventario ? 'Iniciando...' : `Iniciar Inventario ${anioActual}`}
                     </Button>
                   )}
                 </div>
@@ -470,6 +627,7 @@ export function ProductosTable({
               <TableBody>
                 {productos.map((producto) => {
                   const pendiente = producto.anioInventario !== anioActual;
+                  const etiquetas = etiquetasMovimiento(producto);
                   // Las columnas fijas (Acciones/Referencia) quedan encima de
                   // las columnas que se desplazan por debajo al hacer scroll
                   // horizontal: si el hover usa un color con transparencia,
@@ -543,10 +701,17 @@ export function ProductosTable({
                       </TableCell>
                       <TableCell className={`font-medium lg:sticky lg:left-24 lg:z-10 ${stickyColClass}`}>
                         <div className="flex flex-col gap-0.5">
-                          {esConteoDeHoy(producto.ultimoConteoAt) && (
-                            <span className="text-[10px] font-bold text-red-600 animate-pulse leading-none">
-                              HOY
-                            </span>
+                          {etiquetas.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mb-0.5">
+                              {etiquetas.map((etiqueta) => (
+                                <span
+                                  key={etiqueta.texto}
+                                  className={`text-[9px] font-bold uppercase leading-none px-1.5 py-0.5 rounded-sm border whitespace-nowrap ${etiqueta.clase}`}
+                                >
+                                  {etiqueta.texto}
+                                </span>
+                              ))}
+                            </div>
                           )}
                           {producto.referencia}
                         </div>
@@ -623,11 +788,13 @@ export function ProductosTable({
                           )}
                         </TableCell>
                       )}
-                      <TableCell className="bg-green-50 text-green-900 text-sm">
-                        {/* Si alguien editó el producto después de creado, se
-                            muestra quién lo tocó por última vez en vez de
-                            quién lo creó originalmente. */}
-                        {producto.editadoPor?.nombre || producto.creadoPor?.nombre || 'Sin info'}
+                      <TableCell className="bg-green-50 text-green-900 text-sm whitespace-nowrap">
+                        {/* Creador y, si alguien más lo editó después,
+                            quién lo tocó por última vez - "Creador/Editor"
+                            (ej. "Ivanna/Omar"). Si nadie más lo editó, o
+                            quien lo editó fue la misma persona que lo creó,
+                            se muestra un solo nombre. */}
+                        {textoCreadoEditado(producto)}
                       </TableCell>
                     </TableRow>
                   );

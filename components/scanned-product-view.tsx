@@ -134,6 +134,9 @@ export function ScannedProductView({
           precioVenta: formData.precioVenta,
           codigo: formData.codigo,
           userId: JSON.parse(localStorage.getItem('user') || '{}').id,
+          // Edición completa del producto (igual que "Actualizar Producto")
+          // - ver ultimoMovimientoTipo en app/api/productos/[id]/route.ts.
+          origenActualizacion: 'edicion',
         }),
       });
 

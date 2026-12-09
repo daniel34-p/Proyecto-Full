@@ -9,7 +9,10 @@ import { UsuarioForm } from '@/components/usuario-form';
 import { SucursalesView } from '@/components/sucursales-view';
 import { EscaneoRapidoView } from '@/components/escaneo-rapido';
 import { ProximamenteModulo } from '@/components/proximamente-modulo';
-import { UserPlus, Users, Building2, Menu, X, History, ArrowUpDown, ScanLine } from 'lucide-react';
+import { UserPlus, Users, Building2, Menu, X, History, ArrowUpDown, ScanLine, LayoutDashboard } from 'lucide-react';
+// Dashboard listo pero oculto por ahora - ver el comentario junto a
+// "vistaActiva === 'dashboard'" más abajo para reactivarlo.
+// import { DashboardView } from '@/components/dashboard-view';
 
 interface Usuario {
   id: string;
@@ -24,7 +27,7 @@ interface Usuario {
   };
 }
 
-type VistaActiva = 'usuarios' | 'sucursales' | 'alertas' | 'movimientos' | 'escaneoRapido';
+type VistaActiva = 'usuarios' | 'sucursales' | 'dashboard' | 'alertas' | 'movimientos' | 'escaneoRapido';
 
 export function SuperAdminView() {
   const { user, logout } = useAuth();
@@ -251,6 +254,17 @@ export function SuperAdminView() {
             Sucursales
           </button>
           <button
+            onClick={() => irAVista('dashboard')}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-colors ${
+              vistaActiva === 'dashboard'
+                ? 'bg-purple-50 text-purple-700'
+                : 'text-gray-700 hover:bg-gray-100'
+            }`}
+          >
+            <LayoutDashboard className="h-4 w-4" />
+            Dashboard
+          </button>
+          <button
             onClick={() => irAVista('alertas')}
             className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-colors ${
               vistaActiva === 'alertas'
@@ -368,6 +382,14 @@ export function SuperAdminView() {
             productoARevisar={productoARevisar}
             onProductoARevisarConsumido={() => setProductoARevisar(null)}
           />
+        )}
+
+        {vistaActiva === 'dashboard' && (
+          // El componente ya está listo (DashboardView, ver import
+          // comentado arriba) - se oculta a propósito por ahora detrás de
+          // este mismo aviso que usan Alertas/Movimientos. Para
+          // activarlo: volver a poner <DashboardView /> acá.
+          <ProximamenteModulo titulo="Dashboard" />
         )}
 
         {vistaActiva === 'alertas' && <ProximamenteModulo titulo="Alertas" />}

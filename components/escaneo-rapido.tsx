@@ -246,6 +246,12 @@ export function EscaneoRapidoView({ onUpdate }: EscaneoRapidoViewProps) {
           codigo: producto.codigo,
           embalaje: producto.embalaje ?? null,
           ...(confirmarPrecioMenorCosto ? { confirmarPrecioMenorCosto: true } : {}),
+          // Para que la tabla pueda mostrar "Sumó Cantidad"/"Descontó
+          // Cantidad" en vez de "Hoy" - ver ultimoMovimientoTipo en
+          // app/api/productos/[id]/route.ts. Si no se tocó la cantidad
+          // (cantidadDelta en 0), no se manda - es solo una edición de
+          // costo/precio/dañado, no un movimiento de cantidad.
+          ...(cantidadDelta !== 0 ? { origenActualizacion: operacionCantidad === 'sumar' ? 'suma' : 'resta' } : {}),
         }),
       });
 

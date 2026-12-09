@@ -107,7 +107,7 @@ export function SucursalInventario({
     proveedores: [] as string[],
     unidades: [] as string[],
     secciones: [] as string[],
-    creadores: [] as { id: string; nombre: string }[],
+    creadores: [] as string[],
     // Se deja siempre vacío a propósito: así el filtro "Centro de Costo" de
     // ProductosTable no aparece, porque esta vista ya está fija a una sola
     // sucursal (ver condición isSuperAdmin && opciones.centrosCosto.length > 0
@@ -346,6 +346,52 @@ export function SucursalInventario({
     }
   };
 
+  // "Iniciar Inventario {año}" - solo SuperAdmin (ver
+  // app/api/productos/iniciar-inventario-anual/route.ts). A diferencia de
+  // handleMarcarPendientesMasivo, esta deja en rojo TODOS los productos de
+  // la agencia que sigan en el año actual, tengan o no cantidad - arranca
+  // un ciclo de inventario completo a propósito, en vez de depender del
+  // paso del calendario.
+  const handleIniciarInventarioAnual = async () => {
+    try {
+      const countRes = await fetch(
+        `/api/productos/iniciar-inventario-anual?centroCostoId=${centroCosto.id}`,
+        { headers: authHeaders() }
+      );
+      const countData = await countRes.json();
+      if (!countRes.ok) {
+        alert(countData.error || 'Error al consultar productos del inventario');
+        return;
+      }
+      if (countData.count === 0) {
+        alert(`No hay productos en el año ${countData.anioActual} para dejar pendientes en esta agencia.`);
+        return;
+      }
+
+      const confirmado = confirm(
+        `Esto dejará en rojo (pendientes) los ${countData.count} producto(s) de "${centroCosto.nombre}" que ya están en ${countData.anioActual}, SIN tocar ninguna cantidad - para arrancar el inventario ${countData.anioActual}. ¿Continuar?`
+      );
+      if (!confirmado) return;
+
+      const response = await fetch('/api/productos/iniciar-inventario-anual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ centroCostoId: centroCosto.id }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        alert(data.error || 'Error al iniciar el inventario anual');
+        return;
+      }
+
+      await Promise.all([fetchProductos(queryState), fetchEstadisticas()]);
+      alert(`${data.actualizados} producto(s) quedaron pendientes para el inventario ${data.anioActual}.`);
+    } catch (error) {
+      console.error('Error al iniciar el inventario anual:', error);
+      alert('Error al iniciar el inventario anual');
+    }
+  };
+
   const handleEdit = (producto: Producto) => {
     setProductoToEdit(producto);
     setAdvertenciaCampos(null);
@@ -439,6 +485,8 @@ export function SucursalInventario({
         onEdit={handleEdit}
         onMarcarActualizado={handleMarcarActualizado}
         onMarcarPendientesMasivo={handleMarcarPendientesMasivo}
+        onIniciarInventarioAnual={handleIniciarInventarioAnual}
+        onRefresh={() => fetchProductos(queryState)}
         loading={loadingProductos}
         filtros={queryState}
         onFiltrosChange={handleFiltrosChange}

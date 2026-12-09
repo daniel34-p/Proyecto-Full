@@ -24,6 +24,10 @@ interface CentroCosto {
   puedeCrearDepartamentos: boolean;
   _count?: {
     usuarios: number;
+    // Usuarios multi-centro que tienen esta agencia como adicional (además
+    // de su centro principal) - ver UsuarioCentroCosto en schema.prisma.
+    // También bloquea la eliminación, igual que "usuarios".
+    usuariosAdicionales: number;
     productos: number;
   };
 }
@@ -44,6 +48,11 @@ export function CentrosCostoConfig({ isOpen, onClose, onCentroCreado }: CentrosC
   const [nombreEditado, setNombreEditado] = useState('');
   const [guardandoId, setGuardandoId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  // Confirmación escrita: solo se usa cuando la agencia a borrar tiene
+  // productos (o cualquier otra información) - sin eso, un confirm()
+  // simple es suficiente porque no hay nada que perder.
+  const [centroAEliminar, setCentroAEliminar] = useState<CentroCosto | null>(null);
+  const [textoConfirmacion, setTextoConfirmacion] = useState('');
 
   useEffect(() => {
     if (isOpen) {
@@ -236,16 +245,42 @@ export function CentrosCostoConfig({ isOpen, onClose, onCentroCreado }: CentrosC
     }
   };
 
-  // NUEVO: eliminación definitiva. El backend ya valida que no tenga
-  // usuarios (ni como centro principal ni como adicional) ni productos
-  // asociados - si los tiene, devuelve un error explicando cuántos, y
-  // aquí simplemente se lo mostramos al usuario.
-  const eliminarCentro = async (centro: CentroCosto) => {
-    const confirmado = confirm(
-      `¿Eliminar definitivamente "${centro.nombre}"? Esta acción no se puede deshacer. Solo es posible si no tiene usuarios ni productos asignados.`
-    );
-    if (!confirmado) return;
+  // NUEVO: eliminación definitiva, en dos pasos según qué tenga la agencia:
+  //   - Usuarios asignados (principal o adicional): bloqueo duro, ni
+  //     siquiera se ofrece confirmar - hay que reasignarlos/eliminarlos
+  //     primero desde Usuarios.
+  //   - Sin usuarios pero CON productos/información: pide escribir la
+  //     palabra "confirmar" (ver diálogo más abajo) antes de borrar, ya
+  //     que esto también borra todos sus productos.
+  //   - Sin usuarios ni productos: no hay nada que perder, un confirm()
+  //     simple alcanza.
+  const iniciarEliminacion = (centro: CentroCosto) => {
+    setError('');
 
+    const totalUsuarios = (centro._count?.usuarios ?? 0) + (centro._count?.usuariosAdicionales ?? 0);
+    if (totalUsuarios > 0) {
+      setError(
+        `No se puede eliminar "${centro.nombre}": tiene ${totalUsuarios} usuario(s) asignado(s). Reasígnalos o elimínalos desde Usuarios antes de eliminar la agencia.`
+      );
+      return;
+    }
+
+    const totalProductos = centro._count?.productos ?? 0;
+    if (totalProductos === 0) {
+      if (confirm(`¿Eliminar definitivamente "${centro.nombre}"? Esta acción no se puede deshacer.`)) {
+        ejecutarEliminacion(centro, false);
+      }
+      return;
+    }
+
+    // Tiene productos/información: se pide escribir "confirmar" en vez de
+    // un confirm() del navegador, para que borrar algo con datos reales
+    // sea un paso deliberado y no un clic accidental.
+    setCentroAEliminar(centro);
+    setTextoConfirmacion('');
+  };
+
+  const ejecutarEliminacion = async (centro: CentroCosto, confirmar: boolean) => {
     setEliminandoId(centro.id);
     setError('');
 
@@ -254,8 +289,10 @@ export function CentrosCostoConfig({ isOpen, onClose, onCentroCreado }: CentrosC
       const response = await fetch(`/api/centros-costo/${centro.id}`, {
         method: 'DELETE',
         headers: {
+          'Content-Type': 'application/json',
           'Authorization': token ? `Bearer ${token}` : '',
         },
+        body: JSON.stringify({ confirmar }),
       });
 
       if (!response.ok) {
@@ -263,6 +300,8 @@ export function CentrosCostoConfig({ isOpen, onClose, onCentroCreado }: CentrosC
         throw new Error(errorData.error || 'Error al eliminar centro de costo');
       }
 
+      setCentroAEliminar(null);
+      setTextoConfirmacion('');
       await cargarCentros();
       if (onCentroCreado) onCentroCreado();
     } catch (err: any) {
@@ -274,6 +313,7 @@ export function CentrosCostoConfig({ isOpen, onClose, onCentroCreado }: CentrosC
   };
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
@@ -391,12 +431,15 @@ export function CentrosCostoConfig({ isOpen, onClose, onCentroCreado }: CentrosC
                           )}
                         </div>
                       )}
-                      {centro._count && editandoId !== centro.id && (
-                        <div className="text-xs text-gray-500 mt-1 ml-6">
-                          {centro._count.usuarios} usuario{centro._count.usuarios !== 1 ? 's' : ''} • {' '}
-                          {centro._count.productos} producto{centro._count.productos !== 1 ? 's' : ''}
-                        </div>
-                      )}
+                      {centro._count && editandoId !== centro.id && (() => {
+                        const totalUsuarios = centro._count.usuarios + centro._count.usuariosAdicionales;
+                        return (
+                          <div className="text-xs text-gray-500 mt-1 ml-6">
+                            {totalUsuarios} usuario{totalUsuarios !== 1 ? 's' : ''} • {' '}
+                            {centro._count.productos} producto{centro._count.productos !== 1 ? 's' : ''}
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center gap-1">
                       {editandoId === centro.id ? (
@@ -457,7 +500,7 @@ export function CentrosCostoConfig({ isOpen, onClose, onCentroCreado }: CentrosC
                           <Button
                             variant="ghost"
                             size="icon-sm"
-                            onClick={() => eliminarCentro(centro)}
+                            onClick={() => iniciarEliminacion(centro)}
                             disabled={eliminandoId === centro.id}
                             title="Eliminar definitivamente"
                           >
@@ -483,7 +526,7 @@ export function CentrosCostoConfig({ isOpen, onClose, onCentroCreado }: CentrosC
               <li>• Puedes editar el nombre de un centro con el lápiz; el cambio se refleja en todos sus usuarios y productos</li>
               <li>• Un centro desactivado deja de aparecer en la vista de Sucursales y no se puede asignar a nuevos usuarios</li>
               <li>• Los usuarios existentes mantienen su centro aunque esté inactivo</li>
-              <li>• Eliminar es permanente y solo se puede hacer si el centro no tiene usuarios ni productos asociados</li>
+              <li>• Eliminar es permanente. Solo se puede hacer si el centro no tiene usuarios asignados; si tiene productos, hay que escribir &quot;confirmar&quot; para borrarlos junto con la agencia</li>
               <li>• El ícono de carpeta controla si esa agencia puede crear nuevos departamentos (sección) además de los que ya tiene - por defecto ninguna puede</li>
             </ul>
           </div>
@@ -494,5 +537,92 @@ export function CentrosCostoConfig({ isOpen, onClose, onCentroCreado }: CentrosC
         </div>
       </DialogContent>
     </Dialog>
+
+    {/* Confirmación escrita: solo aparece cuando la agencia a eliminar
+        tiene productos (ver iniciarEliminacion arriba) - sin esto, un
+        clic accidental en el ícono de basura podría borrar inventario
+        real sin que la persona se detenga a pensarlo. Va como diálogo
+        hermano (no anidado dentro del de arriba) para que cada uno
+        maneje su propio overlay/foco sin pisarse. */}
+    <Dialog
+        open={!!centroAEliminar}
+        onOpenChange={(open) => {
+          if (!open) {
+            setCentroAEliminar(null);
+            setTextoConfirmacion('');
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-700">
+              <Trash2 className="h-5 w-5" />
+              Eliminar &quot;{centroAEliminar?.nombre}&quot;
+            </DialogTitle>
+            <DialogDescription>
+              Esta agencia tiene <strong>{centroAEliminar?._count?.productos ?? 0} producto(s)</strong>.
+              Al eliminarla se borrarán también todos sus productos y la información propia de esta
+              agencia (catálogo de proveedores/unidades, etc.), sin afectar a ninguna otra agencia.
+              Esta acción no se puede deshacer.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <div>
+              <Label htmlFor="texto-confirmacion">
+                Escribe <strong>confirmar</strong> para continuar
+              </Label>
+              <Input
+                id="texto-confirmacion"
+                value={textoConfirmacion}
+                onChange={(e) => setTextoConfirmacion(e.target.value)}
+                placeholder="confirmar"
+                autoFocus
+                disabled={!!eliminandoId}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && textoConfirmacion.trim().toLowerCase() === 'confirmar' && centroAEliminar) {
+                    e.preventDefault();
+                    ejecutarEliminacion(centroAEliminar, true);
+                  }
+                }}
+              />
+            </div>
+
+            {error && (
+              <div className="p-3 text-sm text-red-500 bg-red-50 rounded-md border border-red-200">
+                {error}
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => {
+                  setCentroAEliminar(null);
+                  setTextoConfirmacion('');
+                  setError('');
+                }}
+                disabled={!!eliminandoId}
+              >
+                Cancelar
+              </Button>
+              <Button
+                variant="destructive"
+                className="flex-1"
+                disabled={textoConfirmacion.trim().toLowerCase() !== 'confirmar' || !!eliminandoId}
+                onClick={() => centroAEliminar && ejecutarEliminacion(centroAEliminar, true)}
+              >
+                {eliminandoId === centroAEliminar?.id ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  'Eliminar definitivamente'
+                )}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

@@ -52,6 +52,7 @@ export async function GET(request: Request) {
         _count: {
           select: {
             usuarios: true,
+            usuariosAdicionales: true,
             productos: true,
           }
         }
@@ -141,6 +142,7 @@ export async function POST(request: Request) {
         _count: {
           select: {
             usuarios: true,
+            usuariosAdicionales: true,
             productos: true,
           }
         }

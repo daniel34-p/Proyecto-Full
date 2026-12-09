@@ -95,7 +95,7 @@ export function AsesorView() {
     proveedores: [] as string[],
     unidades: [] as string[],
     secciones: [] as string[],
-    creadores: [] as { id: string; nombre: string }[],
+    creadores: [] as string[],
     centrosCosto: [] as { id: string; nombre: string }[],
   });
   const [productoToEdit, setProductoToEdit] = useState<Producto | null>(null);
@@ -334,6 +334,7 @@ export function AsesorView() {
               onDelete={handleDelete}
               onEdit={handleEdit}
               onMarcarActualizado={() => {}}
+              onRefresh={() => fetchProductos(queryState)}
               loading={loadingProductos}
               filtros={queryState}
               onFiltrosChange={handleFiltrosChange}

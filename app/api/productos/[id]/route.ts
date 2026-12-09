@@ -184,6 +184,43 @@ export async function PUT(
     // schema.prisma.
     const esConteoDesdeCero = productoActual.cantidad === 0 && cantidad > 0;
 
+    // El frontend avisa desde qué pantalla/botón llega este PUT, para poder
+    // elegir la etiqueta correcta en la tabla de productos (ver
+    // ultimoConteoAt y ultimoMovimientoTipo en schema.prisma):
+    //   'edicion' -> "Actualizar Producto" / "Actualizar e Imprimir" (y
+    //                equivalentes): SIEMPRE se marca como tocado hoy y se
+    //                pone en el año actual, cambie o no la cantidad. Si la
+    //                cantidad subió o bajó, se etiqueta como
+    //                'edicion_suma'/'edicion_resta' (muestra "HOY" +
+    //                "Sumó/Descontó Cantidad" juntas); si quedó igual,
+    //                'conteo_igual' ("HOY" + "Cantidad Igual").
+    //   'suma'    -> "Agregar Cantidad": solo se etiqueta distinto (sin
+    //                "HOY", solo "Sumó Cantidad") si el producto NO estaba
+    //                pendiente (rojo) y ya tenía cantidad - si no, es un
+    //                conteo normal (ver abajo).
+    //   'resta'   -> "Descontar Cantidad": mismo criterio que 'suma'.
+    // Si no viene (llamadas viejas o de otras pantallas que todavía no se
+    // actualizaron), el comportamiento es exactamente el de antes: solo
+    // esConteoDesdeCero marca algo.
+    const origenActualizacion: 'edicion' | 'suma' | 'resta' | undefined = body.origenActualizacion;
+    const eraPendiente = productoActual.anioInventario !== anioActual;
+    const teniaCantidadExistente = productoActual.cantidad > 0;
+
+    let ultimoMovimientoTipo: string | undefined;
+    if (origenActualizacion === 'edicion') {
+      if (!cantidadCambio) {
+        ultimoMovimientoTipo = 'conteo_igual';
+      } else {
+        ultimoMovimientoTipo = cantidad > productoActual.cantidad ? 'edicion_suma' : 'edicion_resta';
+      }
+    } else if (origenActualizacion === 'suma' && !eraPendiente && teniaCantidadExistente) {
+      ultimoMovimientoTipo = 'suma';
+    } else if (origenActualizacion === 'resta' && !eraPendiente && teniaCantidadExistente) {
+      ultimoMovimientoTipo = 'resta';
+    } else if (esConteoDesdeCero) {
+      ultimoMovimientoTipo = 'conteo';
+    }
+
     const costoCambio = !!body.costo && body.costo.trim().toUpperCase() !== productoActual.costo;
     const precioVentaCambio = body.precioVenta !== undefined && body.precioVenta !== productoActual.precioVenta;
     const codigoCambio = body.codigo !== undefined && body.codigo !== productoActual.codigo;
@@ -240,8 +277,12 @@ export async function PUT(
         // si edita el producto, se deja intacto a quien lo haya tocado antes
         // (admin/asesor), o sin editar si todavía nadie lo había tocado.
         ...(usuario.rol !== 'superadmin' ? { editadoPorId: userId } : {}),
-        ...(cantidadCambio ? { anioInventario: anioActual } : {}),
-        ...(esConteoDesdeCero ? { ultimoConteoAt: new Date() } : {}),
+        // "Actualizar Producto"/"Actualizar e Imprimir" pone el producto en
+        // el año actual aunque la cantidad no haya cambiado (ver
+        // ultimoMovimientoTipo arriba) - el resto de flujos solo lo hace
+        // cuando de verdad cambió la cantidad, igual que siempre.
+        ...(cantidadCambio || origenActualizacion === 'edicion' ? { anioInventario: anioActual } : {}),
+        ...(ultimoMovimientoTipo ? { ultimoConteoAt: new Date(), ultimoMovimientoTipo } : {}),
         ...(nuevoCodigoBarras ? { codigoBarras: nuevoCodigoBarras } : {}),
         // NO cambiar centroCostoId al editar
       },
