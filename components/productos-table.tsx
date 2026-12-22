@@ -192,6 +192,8 @@ function etiquetasMovimiento(producto: Pick<Producto, 'ultimoConteoAt' | 'ultimo
       return [HOY, DESCONTO];
     case 'conteo_igual':
       return [HOY, { texto: 'CANTIDAD IGUAL', clase: 'bg-slate-100 text-slate-600 border-slate-300' }];
+    case 'creado':
+      return [HOY, { texto: 'CREADO', clase: 'bg-blue-100 text-blue-700 border-blue-300' }];
     default:
       return [HOY];
   }
@@ -207,6 +209,13 @@ function textoCreadoEditado(producto: Pick<Producto, 'creadoPor' | 'editadoPor'>
   if (creador && editor && creador !== editor) return `${creador}/${editor}`;
   return creador || editor || 'Sin info';
 }
+
+// Solo visual: 1000 -> "1.000", 62.5 -> "62,5" (igual que en el formulario).
+const formatearMiles = (valor: number | string) => {
+  const [entero, decimal] = String(valor).split('.');
+  const conPuntos = entero.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return decimal === undefined ? conPuntos : `${conPuntos},${decimal}`;
+};
 
 export function ProductosTable({
   productos,
@@ -737,14 +746,14 @@ export function ProductosTable({
                         )}
                       </TableCell>
                       <TableCell>
-                        {producto.cantidad} {producto.unidades}
+                        {formatearMiles(producto.cantidad)} {producto.unidades}
                       </TableCell>
                       <TableCell>
                         {(() => {
                           const buena = Math.max(0, producto.cantidad - (producto.cantidadDanada || 0));
                           return buena > 0 ? (
                             <span className="inline-flex items-center gap-1 text-green-700">
-                              <CheckCircle2 className="h-4 w-4" /> {buena}
+                              <CheckCircle2 className="h-4 w-4" /> {formatearMiles(buena)}
                             </span>
                           ) : (
                             <span className="text-gray-400">-</span>
@@ -754,7 +763,7 @@ export function ProductosTable({
                       <TableCell>
                         {producto.cantidadDanada > 0 ? (
                           <span className="inline-flex items-center gap-1 text-red-600">
-                            <XCircle className="h-4 w-4" /> {producto.cantidadDanada}
+                            <XCircle className="h-4 w-4" /> {formatearMiles(producto.cantidadDanada)}
                           </span>
                         ) : (
                           <span className="text-gray-400">-</span>
@@ -772,7 +781,7 @@ export function ProductosTable({
                           ${formatearCostoReal(producto.costoReal)}
                         </TableCell>
                       )}
-                      <TableCell>${producto.precioVenta}</TableCell>
+                      <TableCell>${formatearMiles(producto.precioVenta)}</TableCell>
                       {isSuperAdmin && (
                         <TableCell className="bg-purple-50">
                           {producto.centroCosto ? (

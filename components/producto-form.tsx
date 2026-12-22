@@ -1,6 +1,6 @@
 'use client';
 
-import { useForm } from 'react-hook-form';
+import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { productoSchema, ProductoFormData } from '@/lib/validations';
 import { Button } from '@/components/ui/button';
@@ -106,6 +106,53 @@ const sinDepartamentoRetirado = (lista: string[]) =>
 const conValorAsegurado = (lista: string[], valor?: string | null) =>
   valor && !lista.includes(valor) ? [...lista, valor] : lista;
 
+// Cantidad con separadores de miles (formato colombiano: 1.234,56).
+// El formulario guarda el valor SIN separadores ("1234.56"), porque
+// parseFloat("1.234") daría 1.234 en vez de 1234; el formato es solo visual.
+const formatearMiles = (valor: string) => {
+  const [entero, decimal] = valor.split('.');
+  const conPuntos = entero.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return decimal === undefined ? conPuntos : `${conPuntos},${decimal}`;
+};
+
+// Convierte lo escrito en el input al valor que se guarda (máx. 2 decimales,
+// igual que el step="0.01" que tenía antes).
+const quitarMiles = (texto: string) => {
+  const [entero, ...resto] = texto.replace(/[^\d,]/g, '').split(',');
+  return resto.length ? `${entero || '0'}.${resto.join('').slice(0, 2)}` : entero;
+};
+
+const manejarCantidad = (
+  e: React.ChangeEvent<HTMLInputElement>,
+  onChange: (valor: string) => void
+) => {
+  const input = e.target;
+  let texto = input.value;
+  const cursor = input.selectionStart ?? texto.length;
+
+  // Si el usuario teclea un punto como decimal ("62.5"), se toma como coma;
+  // si no, se borraría como separador de miles y quedaría 625.
+  if ((e.nativeEvent as InputEvent).data === '.') {
+    texto = `${texto.slice(0, cursor - 1)},${texto.slice(cursor)}`;
+  }
+
+  const valor = quitarMiles(texto);
+  onChange(valor);
+
+  // Al reformatear, React manda el cursor al final: se devuelve a su sitio
+  // contando cuántos dígitos/comas había antes de él.
+  let faltan = texto.slice(0, cursor).replace(/[^\d,]/g, '').length;
+  requestAnimationFrame(() => {
+    const formateado = formatearMiles(valor);
+    let posicion = 0;
+    while (posicion < formateado.length && faltan > 0) {
+      if (formateado[posicion] !== '.') faltan--;
+      posicion++;
+    }
+    input.setSelectionRange(posicion, posicion);
+  });
+};
+
 export function ProductoForm({
   onSuccess,
   productoToEdit,
@@ -210,8 +257,10 @@ export function ProductoForm({
     setValue,
     reset,
     watch,
+    control,
   } = useForm<ProductoFormData>({
     resolver: zodResolver(productoSchema),
+    defaultValues: { cantidad: '', precioVenta: '' },
   });
 
   // Mientras este formulario tenga cambios sin guardar, VersionWatcher no
@@ -1245,13 +1294,23 @@ export function ProductoForm({
                   {/* Cantidad en Buen Estado - AHORA ACEPTA DECIMALES */}
                   <div className="space-y-2">
                     <Label htmlFor="cantidad">Cantidad en Buen Estado *</Label>
-                    <Input
-                      id="cantidad"
-                      type="number"
-                      step="0.01"
-                      autoComplete="off"
-                      {...register('cantidad')}
-                      placeholder="Ej: 10 o 62.5"
+                    <Controller
+                      name="cantidad"
+                      control={control}
+                      render={({ field }) => (
+                        <Input
+                          id="cantidad"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          ref={field.ref}
+                          name={field.name}
+                          onBlur={field.onBlur}
+                          value={formatearMiles(field.value ?? '')}
+                          onChange={(e) => manejarCantidad(e, field.onChange)}
+                          placeholder="Ej: 10 o 1.250,5"
+                        />
+                      )}
                     />
                     {errors.cantidad && (
                       <p className="text-sm text-red-500">{errors.cantidad.message}</p>
@@ -1396,15 +1455,28 @@ export function ProductoForm({
                         <span>{camposConAdvertencia?.mensaje}</span>
                       </div>
                     )}
-                    <Input
-                      id="precioVenta"
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      autoComplete="off"
-                      {...register('precioVenta')}
-                      placeholder="0.00"
-                      className={tieneAdvertencia('precioVenta') ? 'border-amber-400 ring-2 ring-amber-200 focus-visible:ring-amber-400' : ''}
+                    <Controller
+                      name="precioVenta"
+                      control={control}
+                      render={({ field }) => (
+                        <Input
+                          id="precioVenta"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          ref={field.ref}
+                          name={field.name}
+                          // Quita una coma sin decimales ("1.500,") al salir del campo
+                          onBlur={() => {
+                            if (field.value?.endsWith('.')) field.onChange(field.value.slice(0, -1));
+                            field.onBlur();
+                          }}
+                          value={formatearMiles(field.value ?? '')}
+                          onChange={(e) => manejarCantidad(e, field.onChange)}
+                          placeholder="0"
+                          className={tieneAdvertencia('precioVenta') ? 'border-amber-400 ring-2 ring-amber-200 focus-visible:ring-amber-400' : ''}
+                        />
+                      )}
                     />
                     {errors.precioVenta && (
                       <p className="text-sm text-red-500">{errors.precioVenta.message}</p>

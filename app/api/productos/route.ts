@@ -418,6 +418,10 @@ export async function POST(request: Request) {
         codigoBarras: codigoBarras,
         embalaje: body.embalaje ? body.embalaje.trim().toUpperCase() : null,
         creadoPorId: userId,
+        // Marca el producto como creado ahora: queda de primero en la tabla
+        // y muestra "HOY" + "CREADO" durante el día.
+        ultimoConteoAt: new Date(),
+        ultimoMovimientoTipo: 'creado',
         centroCostoId: centroCostoIdAsignado,
         // Si nace con cantidad 0, arranca en rojo (pendiente) en vez de
         // verde - así cuando después hagan el conteo físico y le pongan
