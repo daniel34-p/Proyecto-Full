@@ -877,8 +877,9 @@ export function ProductoForm({
                 <div className="space-y-1 text-sm">
                   <p><strong>Producto:</strong> {productoSeleccionado.producto}</p>
                   <p><strong>Referencia:</strong> {productoSeleccionado.referencia}</p>
-                  <p><strong>Código:</strong> {productoSeleccionado.codigo}</p>
+                  <p><strong>Costo:</strong> {productoSeleccionado.costo}</p>
                   <p><strong>Proveedor:</strong> {productoSeleccionado.proveedor}</p>
+                  <p><strong>Precio Venta:</strong> ${productoSeleccionado.precioVenta}</p>
                   <p className="text-lg font-bold text-blue-700">
                     Cantidad actual: {productoSeleccionado.cantidad} {productoSeleccionado.unidades}
                   </p>
