@@ -845,7 +845,7 @@ export function ProductoForm({
                       <div className="flex-1">
                         <p className="font-semibold text-gray-900">{producto.producto}</p>
                         <div className="grid grid-cols-2 gap-2 mt-2 text-sm text-gray-600">
-                          <p><strong>Código:</strong> {producto.codigo}</p>
+                          <p><strong>Costo:</strong> {producto.costo}</p>
                           <p><strong>Proveedor:</strong> {producto.proveedor}</p>
                           <p><strong>Cantidad:</strong> {producto.cantidad} {producto.unidades}</p>
                           {producto.embalaje && <p><strong>Embalaje:</strong> {producto.embalaje}</p>}
